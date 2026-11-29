@@ -717,4 +717,60 @@ limits, concurrent job cap, target restriction, structured logging.
 **Next:**
 - Open PR for `feature/defense-pipeline-skeleton`, `Closes #44`, confirm CI is green, squash merge.
 - Next issue: lockout handler (first concrete handler), including the outcome-reporting decision above.
+
+## 2026-11-29 — LockoutHandler: bounded lockout store, outcome sink, 423 on login (#45)
+
+**Branch:** `feature/lockout-handler`  
+**Issues/PRs:** #45/#67
+
+**Work done:**
+- `LockoutKey` (`sealed record`, `Create` factory): normalized (username, IP) pair — username upper-cased and truncated to 256 chars, IPv4-mapped IPv6 mapped to IPv4, IPv6 reduced to its /64 prefix, `null` IP in a shared `unknown` bucket
+- `LockoutOptions` (`MaxFailedAttempts`, `LockoutDuration`, `FailureWindow`, `MaxTrackedKeys`, `SweepInterval`) with `Range` validation, bound from a new `Lockout` section in `appsettings.json` with `ValidateOnStart`
+- `ILockoutStore` (async `ValueTask`) + `InMemoryLockoutStore`: Nth failure locks, failures while locked do not extend the lockout, lockout expires exactly at `LockedUntil` and the counter restarts, failures older than `FailureWindow` are forgotten; time comes from `TimeProvider`
+- DoS resistance in the store: hard limit on tracked keys with an own `Interlocked` counter, eviction order (expired first, then oldest ~10% of unlocked entries, locked entries never), fail-open for tracking when nothing can be freed (`DroppedFailureCount`), 1 s back-off after an eviction pass that frees nothing, single-flight eviction
+- `LockoutSweeper` (`BackgroundService`, `PeriodicTimer`) removes expired entries and logs how many failures were dropped while the store was full
+- `IDefenseOutcomeSink` + `LockoutOutcomeSink`; `LockoutHandler` only reads the store (`GetStatusAsync`), the sink writes (`RegisterFailureAsync` / `ResetAsync`)
+- `DefenseResult.RetryAfter`; `AuthController` maps a lockout block to `423 Locked` + `Retry-After`, every other block stays `429`
+- `JustLocked` flag on `LockoutStatus`, so the sink logs the start of a lockout exactly once
+- Tests: `LockoutKeyTests`, abstract `LockoutStoreContractTests` (N-1/N/N+1, expiry boundary, reset, key isolation, failure window, `JustLocked`) + `InMemoryLockoutStoreTests` (capacity, eviction order, fail-open, concurrency), `LockoutSweeperTests`, `LockoutHandlerTests`, `LockoutOutcomeSinkTests`, and six new `WebApplicationFactory` login tests (423 + `Retry-After`, reset after success, isolation, identical responses for real and unknown users)
+
+**Why / decisions:**
+- **(username, IP) pair instead of Identity's per-user lockout** (differs from the issue text): an attacker cannot lock someone's account from their own IP, and it also works for non-existent usernames, so lockout does not reveal which accounts exist. Weakness: a distributed attack on one account is not covered here — that is the rate limiting handler's job (per IP).
+- **`sealed record` for `LockoutKey`, not `record struct`**: `default(LockoutKey)` bypasses the constructor, so a struct cannot guarantee normalization and validation. The saved allocation is negligible next to a full HTTP request and password hashing. `LockoutStatus` stays a `readonly record struct` — no invariants, `default` is a valid value.
+- **IP normalization**: Kestrel reports IPv4 clients as `::ffff:a.b.c.d` on dual-stack sockets, so without mapping one client gets two keys; an IPv6 client controls a whole /64, so without the prefix every address would be a separate key (bypass + memory exhaustion).
+- **No exceptions on attacker-controlled input**: `null` username becomes empty, over-long usernames are truncated (before upper-casing, so a huge string is never copied twice).
+- **Async store interface from the start**: a persistent store is planned, and `ValueTask` costs nothing for the in-memory one. Handler, sink and controller will not change.
+- **In-memory state for now**: the check runs on every login attempt, and SQLite has a single writer, so an attack would turn every failure into a write. Cost: a restart wipes all lockouts. Persistent store is a follow-up issue.
+- **`FailureWindow`**: without it, entries below the limit would never expire and memory would grow forever. Side effect: someone failing once every <window minutes for a long time is eventually locked.
+- **Fail-open when the store is saturated**: failing closed would let an attacker fill the table and block every new login — the defense would become the DoS.
+- **Own counter instead of `ConcurrentDictionary.Count`**: `Count` takes all internal locks.
+- **Retry loop (`TryGetValue`/`TryUpdate`/`TryAdd`) instead of `AddOrUpdate`**: slot accounting and the `JustLocked` transition need to know whether this exact writer changed the state.
+- **Check before the password, record after**: the Nth failure locks the key, so the `423` appears on request N+1, not N. Requests in flight at the same time can overshoot N by at most the degree of parallelism.
+- **Outcomes recorded with `CancellationToken.None`**: with `RequestAborted` an attacker could drop the connection right after sending a guess and the failure would never be counted.
+- **Unknown users count as failures too**: otherwise lockout would reveal which usernames exist (covered by a test comparing status and body for locked real vs. unknown users).
+- **`423` for lockout, `429` for rate limiting**, `Retry-After` in seconds (rounded up). `Retry-After` is standardized for 429/503, for 423 it is a convenience, not a requirement of the issue.
+- **One singleton, two registrations**: `InMemoryLockoutStore` is registered as itself (for the sweeper, cleanup is an in-memory detail) and as `ILockoutStore` (for the handler and sink).
+- **`JustLocked` instead of logging every locked status**: parallel requests can all see a locked entry; only the writer that flips it from unlocked to locked sets the flag, so there is one log line per lockout. The log contains the normalized key, not the raw input.
+- **`TimeProvider` + `FakeTimeProvider`** instead of sleeping in tests; contract tests written once and run against every `ILockoutStore` implementation (same approach as `IScanJobStore`).
+
+**Problems & solutions:**
+- *Problem*: `LockoutOptions` clashed with `Microsoft.AspNetCore.Identity.LockoutOptions` in `Program.cs` (both namespaces imported), so the options registration did not compile.
+  - *Solution*: a `using` alias for ours (renaming to `LoginLockoutOptions` is the permanent alternative).
+- *Problem*: `ScanAsync_PortTimeout_ReturnFilteredState` failed once in a full test run (`Open` instead of `Filtered`) and passed on the next run without any code change.
+  - *Solution*: not related to lockout, filed as a separate flaky-test issue instead of touching it in this PR.
+- *Question that cost time*: why the `423` only shows up on the 6th request with `MaxFailedAttempts = 5` — check-before-record, see decisions above.
+
+**Found, not fixed:**
+- Behind a reverse proxy every client shares the proxy's IP, which turns the lockout into a per-username lockout (DoS risk) — forwarded headers need to be configured then. Not needed for the current setup.
+- A distributed attack on one account from many IPs is not covered by the pair lockout (rate limiting handler, optionally a higher per-username threshold later).
+- Not covered by tests: the 1 s eviction back-off, single-flight eviction, concurrent inserts of different keys near the capacity limit.
+- Lockout state is lost on restart (in-memory store) — follow-up issue.
+
+**Next:**
+- Mark the PR ready for review, `Closes #45`, squash merge.
+- Follow-up issue: persistent `ILockoutStore` (EF/SQLite vs Redis, what to persist, retention, hashing the key, cleanup replacing the sweeper); follow-up issue for the flaky TCP scanner test.
+- Update the text of #45 ("using Identity's lockout data") and document `423` + `Retry-After` in the README.
+- Then `RateLimitHandler`, `CaptchaHandler`, `#63` (ConsoleApp brute-force command) and the integration tests of simulator vs. defense.
+
+---
 <!-- Add new entries above this line, newest on top -->
