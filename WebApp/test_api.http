@@ -55,3 +55,12 @@ Content-Type: application/json
         client.assert(response.status === 400, "Expected 400, got " + response.status);
     });
 %}
+
+### Login - pogrešna lozinka (ponovi 5 puta, 6. treba da vrati 423 + Retry-After)
+POST https://localhost:7049/api/auth/login
+Content-Type: application/json
+
+{
+  "username": "bilo_koji_korisnik",
+  "password": "pogresna"
+}

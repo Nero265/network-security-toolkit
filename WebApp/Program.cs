@@ -1,12 +1,15 @@
 using Core;
 using Core.Jobs;
 using Core.Defense;
+using Core.Defense.Lockout;
+using Microsoft.Extensions.Options;
 using Data;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using WebApp.Background;
 using WebApp.Components;
 using WebApp.Options;
+using LockoutOptions = Core.Defense.Lockout.LockoutOptions;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -17,17 +20,17 @@ builder.Services.AddScoped(sp =>
     sp.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContext());
 
 builder.Services.AddIdentityCore<IdentityUser>(options =>
-{
-    if (builder.Environment.IsDevelopment())
     {
-        //demo-only
-        options.Password.RequiredLength = 4;
-        options.Password.RequireDigit = false;
-        options.Password.RequireLowercase = false;
-        options.Password.RequireNonAlphanumeric = false;
-        options.Password.RequireUppercase = false;
-    }
-}).AddEntityFrameworkStores<AppDbContext>()
+        if (builder.Environment.IsDevelopment())
+        {
+            //demo-only
+            options.Password.RequiredLength = 4;
+            options.Password.RequireDigit = false;
+            options.Password.RequireLowercase = false;
+            options.Password.RequireNonAlphanumeric = false;
+            options.Password.RequireUppercase = false;
+        }
+    }).AddEntityFrameworkStores<AppDbContext>()
     .AddSignInManager();
 
 builder.Services.AddAuthentication();
@@ -68,9 +71,28 @@ builder.Services.AddKeyedSingleton<IPortScanner, UdpPortScanner>(ScanType.Udp);
 
 builder.Services.AddSingleton<IScannerFactory, ScannerFactory>();
 
-//Defense pipeline: empty for now (pass-through). Concrete handlers are added here,
-//in execution order: .Add(lockout).Add(rateLimit).Add(captcha)
-builder.Services.AddSingleton<IDefensePipeline>(_ => new DefensePipelineBuilder().Build());
+// Lockout: options are validated at startup, so a bad config fails fast instead of at the first login.
+builder.Services.AddOptions<LockoutOptions>()
+    .Bind(builder.Configuration.GetSection(LockoutOptions.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+builder.Services.AddSingleton(sp => sp.GetRequiredService<IOptions<LockoutOptions>>().Value);
+
+builder.Services.AddSingleton(TimeProvider.System);
+
+// One singleton instance, visible under two types: the interface for the handler and sink,
+// the concrete class for the sweeper (cleanup is an in-memory detail).
+builder.Services.AddSingleton<InMemoryLockoutStore>();
+builder.Services.AddSingleton<ILockoutStore>(sp => sp.GetRequiredService<InMemoryLockoutStore>());
+builder.Services.AddHostedService<LockoutSweeper>();
+
+builder.Services.AddSingleton<LockoutHandler>();
+builder.Services.AddSingleton<IDefenseOutcomeSink, LockoutOutcomeSink>();
+
+//Defense pipeline: handlers are added in execution order: .Add(lockout).Add(rateLimit).Add(captcha)
+builder.Services.AddSingleton<IDefensePipeline>(sp => new DefensePipelineBuilder()
+    .Add(sp.GetRequiredService<LockoutHandler>())
+    .Build());
 
 var app = builder.Build();
 
@@ -94,4 +116,7 @@ app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
 
 app.Run();
-public partial class Program { }
+
+public partial class Program
+{
+}
