@@ -40,9 +40,17 @@ public sealed class InMemoryLockoutStore(LockoutOptions options, TimeProvider ti
             {
                 var next = Next(current, now);
 
-                if (ReferenceEquals(next, current) || _entries.TryUpdate(key, next, current))
+                if (ReferenceEquals(next, current))
                 {
+                    // Still locked, nothing changed.
                     return ValueTask.FromResult(ToStatus(next, now));
+                }
+
+                if (_entries.TryUpdate(key, next, current))
+                {
+                    // Only the writer that flips the entry from "not locked" to "locked" gets JustLocked.
+                    var justLocked = !IsLocked(current, now) && IsLocked(next, now);
+                    return ValueTask.FromResult(ToStatus(next, now) with { JustLocked = justLocked });
                 }
 
                 continue; // lost a race with another writer, retry with fresh state
@@ -59,7 +67,7 @@ public sealed class InMemoryLockoutStore(LockoutOptions options, TimeProvider ti
             var created = Next(null, now);
             if (_entries.TryAdd(key, created))
             {
-                return ValueTask.FromResult(ToStatus(created, now));
+                return ValueTask.FromResult(ToStatus(created, now) with { JustLocked = IsLocked(created, now) });
             }
 
             Interlocked.Decrement(ref _count); // another thread added this key first, retry

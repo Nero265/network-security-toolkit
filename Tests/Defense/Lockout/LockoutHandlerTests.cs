@@ -2,6 +2,7 @@
 using Core.Defense;
 using Core.Defense.Lockout;
 using Microsoft.Extensions.Time.Testing;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Tests.Defense.Lockout;
 
@@ -21,7 +22,7 @@ public sealed class LockoutHandlerTests
             _time);
 
         _handler = new LockoutHandler(store);
-        _sink = new LockoutOutcomeSink(store);
+        _sink = new LockoutOutcomeSink(store, NullLogger<LockoutOutcomeSink>.Instance);
     }
 
     private static DefenseContext Ctx(string user = "alice", string ip = "10.0.0.5") =>

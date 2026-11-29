@@ -1,6 +1,7 @@
 ﻿using System.Net;
 using Core.Defense.Lockout;
 using Microsoft.Extensions.Time.Testing;
+using System.Collections.Concurrent;
 
 namespace Tests.Defense.Lockout;
 
@@ -115,5 +116,17 @@ public sealed class InMemoryLockoutStoreTests : LockoutStoreContractTests
             await store.RegisterFailureAsync(Key("alice"), ct));
 
         Assert.Equal(500, (await store.GetStatusAsync(Key("alice"))).FailedAttempts);
+    }
+    
+    [Fact]
+    public async Task ConcurrentFailures_ProduceExactlyOneJustLocked()
+    {
+        var store = Store(maxKeys: 100, maxAttempts: 5);
+        var results = new ConcurrentBag<LockoutStatus>();
+    
+        await Parallel.ForEachAsync(Enumerable.Range(0, 50), async (_, ct) =>
+            results.Add(await store.RegisterFailureAsync(Key("alice"), ct)));
+    
+        Assert.Equal(1, results.Count(r => r.JustLocked));
     }
 }

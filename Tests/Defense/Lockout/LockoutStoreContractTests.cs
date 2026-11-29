@@ -183,4 +183,30 @@ public abstract class LockoutStoreContractTests
 
         Assert.True(status.IsLocked);
     }
+    
+    [Fact]
+    public async Task JustLocked_IsTrueOnlyOnTheFailureThatCrossesTheLimit()
+    {
+        var store = NewStore();
+    
+        for (var i = 1; i < MaxAttempts; i++)
+        {
+            Assert.False((await store.RegisterFailureAsync(Key())).JustLocked); // N-1 and below
+        }
+    
+        Assert.True((await store.RegisterFailureAsync(Key())).JustLocked);      // N
+        Assert.False((await store.RegisterFailureAsync(Key())).JustLocked);     // N+1, already locked
+    }
+    
+    [Fact]
+    public async Task JustLocked_IsTrueAgainForANewLockoutAfterExpiry()
+    {
+        var store = NewStore();
+        await Fail(store, Key(), MaxAttempts);
+        _time.Advance(Duration);
+    
+        var status = await Fail(store, Key(), MaxAttempts);
+    
+        Assert.True(status.JustLocked);
+    }
 }
