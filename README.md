@@ -53,6 +53,12 @@ The project is intentionally built with architecture first: SOLID principles and
 (port limit, active-job limit, private-network-only targets), persistent job
 store with startup recovery, unit and integration tests.
 
+Phase 2 so far: Identity-based login endpoint with seeded demo accounts, a
+Chain of Responsibility defense pipeline with the first concrete defense
+(`LockoutHandler`, 423 + `Retry-After`), `BruteForceSimulator` with a
+private-network-only guardrail, and a `brute-force` command in `ConsoleApp`
+to run it. Rate limiting and captcha are next.
+
 Development history and design decisions: see [`DEVLOG.md`](./DEVLOG.md).  
 Task board: [GitHub Project](https://github.com/users/Nero265/projects/2).
 
@@ -88,8 +94,9 @@ Task board: [GitHub Project](https://github.com/users/Nero265/projects/2).
 
 | Layer | Technology |
 |---|---|
-| Runtime | .NET 8 (LTS), .NET 10 |
+| Runtime | .NET 8 (current target), migrating to .NET 10 (LTS) |
 | Web/API | ASP.NET Core Web API |
+| CLI | System.CommandLine |
 | UI | Blazor Server (real-time via built-in SignalR) |
 | UI components | MudBlazor |
 | Auth | ASP.NET Core Identity |
@@ -136,6 +143,46 @@ curl -k https://localhost:7049/api/scan/<jobId>/status
 ```
 
 Ready-made requests are also in [`test_api.http`](./test_api.http).
+
+### Brute-force simulation (ConsoleApp)
+
+The `brute-force` command runs `BruteForceSimulator` against the app's own login endpoint. `WebApp` must be running (see [Build & run](#build--run)), and the seeded `demo-weak` account must exist (Development environment, see [Configuration & secrets](#configuration--secrets)).
+
+Sample password files are in `ConsoleApp/samples/`. Paths are relative to the directory you run the command from (here: the repository root):
+
+```bash
+dotnet run --project ConsoleApp -- brute-force \
+  --url https://localhost:7049/api/auth/login \
+  --username demo-weak \
+  --passwords ConsoleApp/samples/found.txt \
+  --max-attempts 50 \
+  --delay-ms 100
+```
+
+| Option | Description | Default |
+|---|---|---|
+| `--url` | Login endpoint (required) | – |
+| `--username` | Account to attack (required) | – |
+| `--passwords` | Path to a text file, one password per line (required) | – |
+| `--max-attempts` | Maximum number of login attempts | 100 |
+| `--delay-ms` | Delay between attempts in milliseconds | 100 |
+
+Every line of the password file is used as-is (including leading/trailing spaces); only blank lines are skipped.
+
+The output shows the outcome (`Found`, `Blocked` by a defense, or `Exhausted`), the number of attempts and the elapsed time. Exit code is `0` for all three outcomes, `1` for errors, and `130` when cancelled with Ctrl+C.
+
+| Sample file | Expected outcome against `demo-weak` |
+|---|---|
+| `found.txt` | `Found` (the correct password is in the list) |
+| `exhausted.txt` | `Exhausted` (only wrong passwords, fewer than the lockout threshold) |
+| `blocked.txt` | `Blocked` (enough wrong passwords for the lockout to trigger first) |
+
+Notes:
+- Lockout state is kept in memory, so restart `WebApp` to reset it between runs.
+- The target must resolve to loopback/private addresses only; anything else is rejected before a single request is sent.
+- Redirects are not followed, so the URL must match the launch profile (`https://localhost:7049` with `--launch-profile https`, `http://localhost:5104` with `--launch-profile http`).
+- For HTTPS, run `dotnet dev-certs https --trust` once so the development certificate is trusted.
+- Run `dotnet run --project ConsoleApp -- --help` for the full option list.
 
 ### Run tests
 
