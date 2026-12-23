@@ -79,19 +79,15 @@ public sealed class TcpPortScannerTests
     }
 
     [Fact]
-    [Trait("Category", "Integration")]
     public async Task ScanAsync_PortTimeout_ReturnFilteredState()
     {
-        // Arrange: We use ultra short timeout and address that does not correspond
-        var scanner = new TcpPortScanner(maxConcurrency: 1, timeout: TimeSpan.FromMilliseconds(50));
-        
-        // Act
-        // Address 192.0.2.1 is TEST-NET-1 reserved address [RFC 5737]
-        var results = await scanner.ScanAsync("192.0.2.1", [80]);
-        
-        // Assert
-        var result = results.FirstOrDefault();
-        Assert.NotNull(result);
+        // Zero timeout: the linked token is already cancelled before ConnectAsync starts,
+        // so the scanner takes its timeout branch deterministically, with no real network involved.
+        var scanner = new TcpPortScanner(maxConcurrency: 1, timeout: TimeSpan.Zero);
+
+        var results = await scanner.ScanAsync("127.0.0.1", [80]);
+
+        var result = Assert.Single(results);
         Assert.Equal(PortState.Filtered, result.State);
     }
     
