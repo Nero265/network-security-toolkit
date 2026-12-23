@@ -79,14 +79,17 @@ public sealed class CliTests
         Assert.Empty(handler.Bodies);
     }
 
-    [Fact]
-    public async Task BruteForce_RelativeUrl_ReturnsErrorWithoutSendingRequests()
+    [Theory]
+    [InlineData("/api/auth/login")]
+    [InlineData("ftp://127.0.0.1/login")]
+    [InlineData("file:///etc/passwd")]
+    public async Task BruteForce_NonHttpUrl_ReturnsErrorWithoutSendingRequests(string badUrl)
     {
         using var passwords = TempFile.With("a\n");
         var handler = StubHttpMessageHandler.FromSequence();
 
         var (exit, _, stderr) = await RunAsync(handler,
-            "brute-force", "--url", "/api/auth/login", "--username", "weak", "--passwords", passwords.Path);
+            "brute-force", "--url", badUrl, "--username", "weak", "--passwords", passwords.Path);
 
         Assert.Equal(BruteForceCommand.ExitError, exit);
         Assert.Contains("--url", stderr);

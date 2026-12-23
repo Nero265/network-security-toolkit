@@ -37,7 +37,8 @@ public static class Cli
 
         bruteForce.SetAction(async (parseResult, cancellationToken) =>
         {
-            if (!Uri.TryCreate(parseResult.GetValue(url), UriKind.Absolute, out var targetUrl))
+            if (!Uri.TryCreate(parseResult.GetValue(url), UriKind.Absolute, out var targetUrl)
+                || targetUrl.Scheme is not ("http" or "https"))
             {
                 await error.WriteLineAsync("Error: --url must be an absolute http(s) URL.");
                 return BruteForceCommand.ExitError;
