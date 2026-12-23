@@ -5,18 +5,6 @@ namespace Tests.BruteForce;
 
 public sealed class BruteForceSimulatorTests
 {
-    private sealed class StubHttpMessageHandler(Func<int, HttpStatusCode> statusForAttempt) : HttpMessageHandler
-    {
-        public List<string> Bodies { get; } = [];
-
-        protected override async Task<HttpResponseMessage> SendAsync(
-            HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            Bodies.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
-            return new HttpResponseMessage(statusForAttempt(Bodies.Count));
-        }
-    }
-
     private static BruteForceOptions Options(params string[] passwords) => new()
     {
         TargetUrl = new Uri("http://127.0.0.1/api/auth/login"),

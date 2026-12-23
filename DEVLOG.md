@@ -773,4 +773,51 @@ limits, concurrent job cap, target restriction, structured logging.
 - Then `RateLimitHandler`, `CaptchaHandler`, `#63` (ConsoleApp brute-force command) and the integration tests of simulator vs. defense.
 
 ---
+
+## 2026-12-23 — ConsoleApp `brute-force` command (#63)
+
+**Branch:** `feature/console-brute-force-command`  
+**Issues/PRs:** #63/#71
+
+**Work done:**
+- First real content in `ConsoleApp` (it was an empty project): a `brute-force` subcommand built with `System.CommandLine` 2.0, with options `--url`, `--username`, `--passwords`, `--max-attempts`, `--delay-ms`
+- `Cli.Build(httpClient, output, error)` creates the `RootCommand`; `Program.cs` only creates the `HttpClient` (`AllowAutoRedirect = false`, 10 s timeout) and invokes it
+- `PasswordFileReader`: lazy `File.ReadLines`, skips blank/whitespace-only lines, stops after `MaxAttempts` usable lines
+- `BruteForceCommand`: maps CLI args to `BruteForceOptions`, runs `BruteForceSimulator`, prints outcome/attempts/elapsed, returns an exit code (`0` for Found/Blocked/Exhausted, `1` for errors, `130` for Ctrl+C)
+- Tests: `PasswordFileReaderTests`, `BruteForceCommandTests` (all three outcomes, guardrail, unexpected status, missing/empty file, invalid `MaxAttempts`, `MaxAttempts` limit, cancellation) and `CliTests` (parsing, missing required option, non-numeric value, non-http(s) URLs, Core defaults used when options are omitted)
+- Extracted `StubHttpMessageHandler` (from `BruteForceSimulatorTests`) and `TempFile` into shared test helpers
+- Verified manually against a running `WebApp`: all three outcomes with the `demo-weak` seed account, Ctrl+C, and guardrail rejection of a public target
+- Added sample password files in `ConsoleApp/samples/` (`found.txt`, `exhausted.txt`, `blocked.txt`) for the demo against the seeded `demo-weak` account
+
+**Why / decisions:**
+- **HTTP to `/api/auth/login`, not directly through `IDefensePipeline`**: the only realistic "attack" is the one that goes through the whole stack (routing, controller, pipeline, lockout). A direct pipeline call would skip exactly the parts the demo is meant to show.
+- **`System.CommandLine` instead of manual parsing**: parsing, `--help`, required options and type conversion come for free. The dependency lives in `ConsoleApp`, so `Core` stays free of it.
+- **Logic separated from the parser**: `BruteForceCommand` takes already parsed args plus `TextWriter`s and a `CancellationToken`, so it is tested with a stub `HttpMessageHandler` and `StringWriter`s, with no real console and no parser. `Cli.Build` is tested separately for argument handling.
+- **Exit codes**: `Found`, `Blocked` and `Exhausted` are all regular results of a simulation, not failures, so they return `0`. Errors (guardrail rejection, unexpected status, timeout, unreadable file, bad arguments) return `1`; Ctrl+C returns `130`.
+- **Password file read lazily and capped at `MaxAttempts`**: wordlists like rockyou have millions of lines and we never use more than `MaxAttempts`. Passwords are not trimmed (a space is a valid password character); only blank lines are skipped.
+- **Synchronous `PasswordFileReader`**: runs once at startup and reads a few KB, so async adds a state machine and nothing else (no UI or request thread waits on it).
+- **CLI does not duplicate defaults**: `--max-attempts` and `--delay-ms` are applied only when given (`GetResult(option) is null` check), so `BruteForceOptions` stays the single source of truth for 100 attempts / 100 ms. A test with 150 passwords and no `--max-attempts` asserts exactly 100 requests.
+- **`AllowAutoRedirect = false`**: a redirect must not be able to move the request to a target that the private-range check never saw.
+- **10 s `HttpClient.Timeout`** instead of the 100 s default, so a hung server does not stall the demo for minutes; the simulator already turns it into a `TimeoutException` with a clear message.
+- **URL must match the launch profile**: `UseHttpsRedirection` answers an `http://` request on the `https` profile with a redirect, which the client deliberately does not follow, so the simulator aborts with "Unexpected status 307". Use `http://localhost:5104` with the `http` profile and `https://localhost:7049` with the `https` profile.
+- **CLI validates the scheme, not only "absolute"**: the simulator already enforces `http`/`https`, but checking it at the CLI edge gives the error message that names the actual option (`--url`) and fails before a password file is read or a request is built.
+
+**Problems & solutions:**
+- *Problem (CA2000 on `Program.cs`)*: `using var client = new HttpClient(...) { Timeout = ... }` warns that an exception in the object initializer would skip disposal.
+  - *Solution*: set `Timeout` in a separate statement after construction.
+- *Problem (CI red on an unrelated test)*: `TcpPortScannerTests.ScanAsync_PortTimeout_ReturnFilteredState` failed (`Expected: Filtered, Actual: Open`) and several re-runs did not help. It scans `192.0.2.1` and assumes nothing on the network path accepts the connection, which is a property of the network, not of the code.
+  - *Solution*: kept out of this PR and fixed separately (#69/#70) by making the test deterministic (zero timeout against loopback, no real network), then merged `main` into this branch.
+- *Problem (green locally, red on CI)*: `CliTests.BruteForce_RelativeUrl_ReturnsErrorWithoutSendingRequests` passed on Windows but failed on the Ubuntu runner: the error message came from the simulator ("TargetUrl must be an absolute http(s) URL") instead of the CLI's `--url` message.
+  - *Analysis*: the CLI only checked `Uri.TryCreate(..., UriKind.Absolute, ...)`. A path like `/api/auth/login` is not an absolute URI on Windows, but on Linux it parses as `file:///api/auth/login`, so the check passed and the request only got rejected one layer deeper, by the simulator. Exit code was right (`1`), only the message differed.
+  - *Solution*: the CLI now also requires the `http`/`https` scheme, same rule as `BruteForceSimulator`. Replaced the single test with a `[Theory]` (`/api/auth/login`, `ftp://...`, `file:///etc/passwd`) so the scheme check is covered on both OSes.
+
+**Found, not fixed:**
+- `BruteForceOptions.BlockedStatusCodes` (default 423/429) cannot be changed from the CLI; not needed for the project's own endpoint.
+
+**Next:**
+- Merge `feature/console-brute-force-command` (`Closes #63`), squash merge.
+- Simulator-vs-defense integration tests (`Blocked` outcome with lockout, `Retry-After`, reset after a successful login).
+- `RateLimitHandler`, then `CaptchaHandler`.
+
+---
 <!-- Add new entries above this line, newest on top -->
