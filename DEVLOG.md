@@ -820,4 +820,29 @@ limits, concurrent job cap, target restriction, structured logging.
 - `RateLimitHandler`, then `CaptchaHandler`.
 
 ---
+
+## 2026-12-30 — Migrate solution to .NET 10 (#72)
+
+**Branch:** `chore/migrate-dotnet-10`  
+**Issues/PRs:** #72
+
+**Work done:**
+- Changed all five projects to target `net10.0`; aligned the EF Core packages and global `dotnet-ef` tool at `10.0.16`, with the other migrated Microsoft packages on .NET 10 versions.
+- Updated CI to use the .NET `10.0.x` SDK and revised README runtime and prerequisite guidance.
+- Ran `dotnet ef migrations has-pending-model-changes --project Data --startup-project WebApp`; it reported no model changes, and no migration was created.
+- `dotnet build` succeeded with 0 warnings and 0 errors; `dotnet test` passed with 170 passed, 1 pre-existing skipped, and 0 failed, matching the baseline.
+
+**Why / decisions:**
+- Selected `10.0.16` because the initial `10.0.12` check reported Identity advisories GHSA-47j5-f64q-w7xc and GHSA-fq9x-gv3c-8fxr; `10.0.16` is the fixed patch and keeps EF Core packages and `dotnet-ef` aligned.
+- Pinned `Microsoft.Extensions.TimeProvider.Testing` to its published `10.0.0` release because that package has no `10.0.16` release; this avoided NuGet's fallback warning while keeping it on the requested .NET 10.0 line.
+- Kept third-party dependencies, source behavior, test cases, and existing EF migrations unchanged.
+
+**Problems & solutions:**
+- The first EF validation emitted vulnerability warnings for Identity dependencies at `10.0.12`; updated the .NET 10 Microsoft packages and tool to `10.0.16`, after which the EF check completed without those warnings.
+- A `10.0.16` request for `Microsoft.Extensions.TimeProvider.Testing` resolved forward with `NU1603`; pinning its available `10.0.0` release removed the warning.
+
+**Next:**
+- Integration tests for the brute-force simulator against the defense pipeline, then `RateLimitHandler`.
+
+---
 <!-- Add new entries above this line, newest on top -->
