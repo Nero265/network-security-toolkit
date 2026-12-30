@@ -23,7 +23,7 @@ Content-Type: application/json
 }
 
 ### Korak D: Provera statusa posla (GET)
-GET https://localhost:7049/api/scan/1f8c7e46-dea5-42cf-80e6-f7da007984ce/status
+GET https://localhost:7049/api/scan/368ae18b-0ce5-4078-af6f-96c45f8f9bb5/status
 Accept: application/json
 
 ### Korak E: Login - uspešan

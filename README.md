@@ -1,6 +1,6 @@
 # 🛡️ Network Security Toolkit
 
-An educational, open-source cybersecurity project built with **.NET 8/10**, demonstrating core network security principles through three practical modules:
+An educational, open-source cybersecurity project built with **.NET 10**, demonstrating core network security principles through three practical modules:
 
 - 🔍 **Port Scanning** — async TCP/UDP scanning with job-based status polling
 - 🔐 **Brute-force Demo & Defense** — controlled attack simulation with layered defense mechanisms
@@ -94,7 +94,7 @@ Task board: [GitHub Project](https://github.com/users/Nero265/projects/2).
 
 | Layer | Technology |
 |---|---|
-| Runtime | .NET 8 (current target), migrating to .NET 10 (LTS) |
+| Runtime | .NET 10 (LTS) |
 | Web/API | ASP.NET Core Web API |
 | CLI | System.CommandLine |
 | UI | Blazor Server (real-time via built-in SignalR) |
@@ -111,7 +111,7 @@ Task board: [GitHub Project](https://github.com/users/Nero265/projects/2).
 ## Getting Started
 
 ### Prerequisites
-- .NET 8 SDK or later
+- .NET 10 SDK
 - (Optional) A VM or host for scan targets — testing is done against an isolated Kali Linux VM (VirtualBox)
 
 ### Build & run
