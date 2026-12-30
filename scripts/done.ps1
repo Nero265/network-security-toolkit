@@ -1,3 +1,5 @@
+# Posle spojenog PR-a: prelazi na main, povlaci izmene i brise lokalnu granu.
+
 $branch = git branch --show-current
 if (-not $branch -or $branch -eq "main") { Write-Host "Nisi na feature grani."; exit 1 }
 
